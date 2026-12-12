@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Home, Wallet, FileText, Wrench, Bell, LogOut, ListOrdered } from 'lucide-react'
+import { Home, Wallet, FileText, Wrench, Bell, LogOut, ListOrdered, Building2 } from 'lucide-react'
+import { DashboardTab, AlertsTab, HousesTab, useUnread, type Tab, type ApplyPreset } from './TenantPortal'
 import { useStore, act, getState } from '../store/store'
 import * as E from '../store/engine'
 import { PageHeader, Card, Note, Select, cx } from '../components/ui'
@@ -8,14 +9,15 @@ import { mwk, fmtDate, fmtDateTime } from '../lib/format'
 import { REPAIR_CATEGORIES } from '../data/defaults'
 import { mockRegistry } from '../integrations/adapters'
 
-type Tab = 'home' | 'pay' | 'statement' | 'repairs' | 'docs' | 'inbox'
 export default function TenantApp() {
   const s = useStore()
-  const [phone, setPhone] = useState(''); const [stage, setStage] = useState<'phone' | 'otp' | 'in' | 'apply'>('phone')
+  const [phone, setPhone] = useState(''); const [stage, setStage] = useState<'phone' | 'otp' | 'in' | 'apply' | 'houses'>(() => location.hash.startsWith('#tenant-app/houses') ? 'houses' : 'phone')
+  const [preset, setPreset] = useState<ApplyPreset | undefined>()
   const [otp, setOtp] = useState(''); const [code, setCode] = useState(''); const [err, setErr] = useState('')
   const [tab, setTab] = useState<Tab>('home')
   const person = s.persons.find(p => p.phone === phone)
   const lease = s.leases.find(l => l.personId === person?.id && l.status !== 'Ended')
+  const unread = useUnread(stage === 'in' ? person : undefined, lease)
   const sendOtp = () => {
     const p = s.persons.find(x => x.phone === phone.replace(/\s/g, ''))
     if (!p) { setStage('apply'); return }
@@ -31,7 +33,7 @@ export default function TenantApp() {
         <div className="mx-auto w-[370px] max-w-full rounded-[2.6rem] bg-[#111] p-3 shadow-2xl">
           <div className="rounded-[2.1rem] bg-white overflow-hidden h-[720px] flex flex-col">
             <div className="bg-[#0f1b2d] text-white px-5 pt-5 pb-4">
-              <div className="flex items-center justify-between"><div className="font-bold">MHC Tenant</div>{stage === 'in' && <button aria-label="Sign out" onClick={() => { setStage('phone'); setPhone(''); setCode('') }}><LogOut size={18} /></button>}</div>
+              <div className="flex items-center justify-between"><div className="font-bold">MHC Tenant</div>{stage === 'in' && <div className="flex items-center gap-4"><button aria-label={`Notifications, ${unread} unread`} className="relative" onClick={() => setTab('alerts')}><Bell size={19} />{unread > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-flag text-[10px] font-bold grid place-items-center">{unread}</span>}</button><button aria-label="Sign out" onClick={() => { setStage('phone'); setPhone(''); setCode('') }}><LogOut size={18} /></button></div>}{stage === 'houses' && <button className="text-[13px] underline" onClick={() => setStage('phone')}>Sign in</button>}</div>
               {stage === 'in' && person && <div className="text-[13px] text-slate-300 mt-1">{person.name}{lease && <> · Acc {lease.accNo}</>}</div>}
             </div>
             <div className="flex-1 overflow-y-auto p-4 text-[15px]">
@@ -40,7 +42,8 @@ export default function TenantApp() {
                 <p className="text-sm text-slate-600">Enter the phone number on your MHC account. We will send a one-time PIN.</p>
                 <input className="w-full rounded-xl border border-slate-300 px-3 py-3" inputMode="tel" placeholder="0999 123 456" value={phone} onChange={e => setPhone(e.target.value)} aria-label="Phone number" />
                 <button onClick={sendOtp} disabled={phone.replace(/\D/g, '').length < 10} className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold disabled:opacity-50">Send PIN</button>
-                <button onClick={() => setStage('apply')} className="w-full rounded-xl ring-1 ring-slate-300 py-3 font-medium">New here? Apply for a house</button>
+                <button onClick={() => { setPreset(undefined); setStage('apply') }} className="w-full rounded-xl ring-1 ring-slate-300 py-3 font-medium">New here? Apply for a house</button>
+                <button onClick={() => setStage('houses')} className="w-full rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 ring-1 ring-amber-200 p-4 text-left flex gap-3 items-center"><Building2 className="text-amber-700 shrink-0" /><div><div className="font-semibold">Browse vacant houses</div><div className="text-[13px] text-slate-600">{s.units.filter(u => u.status === 'Vacant' && u.kind !== 'Plot').length} MHC houses and flats to rent now, plus houses for sale.</div></div></button>
               </div>}
               {stage === 'otp' && <div className="space-y-3 pt-6">
                 <h2 className="text-xl font-bold">Enter PIN</h2>
@@ -49,19 +52,21 @@ export default function TenantApp() {
                 {err && <p className="text-sm text-flag">{err}</p>}
                 <button onClick={() => code === otp ? (setStage('in'), setTab('home'), act(st => E.audit(st, 'Tenant app sign-in', phone, 'OTP verified'))) : setErr('That PIN is not right. Try again.')} className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold">Verify</button>
               </div>}
-              {stage === 'apply' && <ApplyForm phone={phone} onDone={() => setStage('phone')} />}
+              {stage === 'apply' && <ApplyForm phone={phone} preset={preset} onDone={() => setStage('phone')} />}
+              {stage === 'houses' && <HousesTab onApply={p => { setPreset(p); setStage('apply') }} />}
               {stage === 'in' && person && <>
-                {tab === 'home' && <HomeTab accNo={lease?.accNo} personId={person.id} go={setTab} />}
+                {tab === 'home' && (lease ? <DashboardTab person={person} lease={lease} go={setTab} /> : <HomeTab personId={person.id} />)}
                 {tab === 'pay' && lease && <PayTab accNo={lease.accNo} phone={phone} done={() => setTab('home')} />}
                 {tab === 'statement' && lease && <StatementTab accNo={lease.accNo} />}
                 {tab === 'repairs' && lease && <RepairsTab leaseId={lease.id} />}
                 {tab === 'docs' && lease && <DocsTab leaseId={lease.id} />}
-                {tab === 'inbox' && <InboxTab phone={phone} email={person.email} />}
-                {!lease && tab !== 'home' && tab !== 'inbox' && <p className="text-sm text-slate-600">You do not have a tenancy yet.</p>}
+                {tab === 'alerts' && <AlertsTab person={person} lease={lease} go={setTab} />}
+                {tab === 'houses' && <HousesTab signedIn={!!lease} />}
+                {!lease && !['home', 'alerts', 'houses'].includes(tab) && <p className="text-sm text-slate-600">You do not have a tenancy yet.</p>}
               </>}
             </div>
             {stage === 'in' && <nav className="grid grid-cols-6 border-t border-slate-200 text-[10px]">
-              {([['home', Home, 'Home'], ['pay', Wallet, 'Pay'], ['statement', ListOrdered, 'Statement'], ['repairs', Wrench, 'Repairs'], ['docs', FileText, 'Docs'], ['inbox', Bell, 'Inbox']] as const).map(([id, I, l]) => <button key={id} onClick={() => setTab(id)} className={cx('flex flex-col items-center gap-0.5 py-2.5', tab === id ? 'text-brand-600 font-semibold' : 'text-slate-500')}><I size={19} />{l}</button>)}
+              {([['home', Home, 'Home'], ['pay', Wallet, 'Pay'], ['statement', ListOrdered, 'Statement'], ['repairs', Wrench, 'Repairs'], ['houses', Building2, 'Houses'], ['alerts', Bell, 'Alerts']] as const).map(([id, I, l]) => <button key={id} onClick={() => setTab(id)} className={cx('relative flex flex-col items-center gap-0.5 py-2.5', tab === id ? 'text-brand-600 font-semibold' : 'text-slate-500')}><I size={19} />{l}{id === 'alerts' && unread > 0 && <span className="absolute top-1.5 right-[22%] size-2 rounded-full bg-flag" />}</button>)}
             </nav>}
           </div>
         </div>
@@ -70,6 +75,9 @@ export default function TenantApp() {
             <p className="text-sm text-slate-600 mb-2">Pick a tenant to fill in their phone number, then press Send PIN.</p>
             <Select value="" onChange={e => { setPhone(e.target.value); setStage('phone') }}><option value="">Choose a tenant…</option>{demo.map(p => <option key={p.id} value={p.phone}>{p.name} · {p.phone}</option>)}</Select>
             <div className="mt-3"><Note>A phone number that is not on file opens the application form, which runs the same NRIS check as the counter.</Note></div>
+          </Card>
+          <Card title="What the app does">
+            <ul className="text-sm list-disc ml-5 space-y-1 text-slate-700"><li><b>Dashboard</b>: amount due with an up-to-date / due / overdue status, alerts, rent and payment totals, a 6-month billed vs paid chart, open repairs and the tenant's house.</li><li><b>Notifications and alerts</b>: rent due and overdue, payments received, payment plan and repair updates, estate announcements, plus the SMS and email history and alert settings. The bell shows the unread count.</li><li><b>Vacant houses</b>: a public advertising page of vacant MHC houses and flats to rent and houses for sale, with filters and an Apply button that starts an application for that estate. <a className="text-brand-700 underline" href="#tenant-app/houses" onClick={() => { setStage('houses') }}>Open it without signing in</a>.</li></ul>
           </Card>
           <Card title="Built for production as">
             <ul className="text-sm list-disc ml-5 space-y-1 text-slate-700"><li>A progressive web app from the same React code, plus Android and iOS builds (Capacitor or React Native) for app-store distribution.</li><li>Push notifications through Firebase Cloud Messaging.</li><li>Photo upload straight from the phone camera into the document store.</li></ul>
@@ -80,24 +88,10 @@ export default function TenantApp() {
   )
 }
 
-function HomeTab({ accNo, personId, go }: { accNo?: string; personId: string; go: (t: Tab) => void }) {
+function HomeTab({ personId }: { personId: string }) {
   const s = useStore()
   const app = s.applications.filter(a => a.personId === personId).pop()
-  if (!accNo) return <div className="space-y-3"><h2 className="text-lg font-bold">Your application</h2>{app ? <div className="rounded-2xl bg-slate-50 p-4"><div className="text-sm text-slate-500">{app.ref}</div><div className="text-xl font-bold mt-1">{app.status}</div>{app.status === 'Waiting' && <div className="text-sm mt-1">Position {E.queuePosition(s, app.id)} for {s.estates.find(e => e.id === app.estateId)?.name}</div>}{app.status === 'Offered' && <OfferBox appId={app.id} />}</div> : <p className="text-sm">No application found.</p>}</div>
-  const bal = E.balance(s, accNo); const last = s.payments.find(p => p.accNo === accNo && p.status === 'Matched'); const l = s.leases.find(x => x.accNo === accNo)!
-  return <div className="space-y-4">
-    <div className="rounded-2xl bg-brand-600 text-white p-5">
-      <div className="text-sm opacity-80">Amount due</div><div className="text-3xl font-bold num mt-1">{mwk(Math.max(0, bal))}</div>
-      <div className="text-[13px] opacity-80 mt-1">Acc {accNo} · {E.unitLabel(s, l.unitId)}</div>
-      <button onClick={() => go('pay')} className="mt-4 w-full rounded-xl bg-white text-brand-700 font-semibold py-2.5">Pay now</button>
-    </div>
-    <div className="rounded-2xl bg-slate-50 p-4 text-sm">{last ? <>Last payment: <b>{mwk(last.amount)}</b> on {fmtDate(last.receivedAt)} via {last.channel}</> : 'No payments yet.'}</div>
-    {l.paymentPlan && <div className="rounded-2xl bg-amber-50 p-4 text-sm">Payment plan: {l.paymentPlan.months} × {mwk(l.paymentPlan.amount)} ({l.paymentPlan.status})</div>}
-    <div className="grid grid-cols-2 gap-3 text-sm">
-      <button onClick={() => go('repairs')} className="rounded-2xl ring-1 ring-slate-200 p-4 text-left"><Wrench size={20} className="text-brand-600" /><div className="font-semibold mt-2">Report a repair</div></button>
-      <button onClick={() => go('docs')} className="rounded-2xl ring-1 ring-slate-200 p-4 text-left"><FileText size={20} className="text-brand-600" /><div className="font-semibold mt-2">Lease and receipts</div></button>
-    </div>
-  </div>
+  return <div className="space-y-3"><h2 className="text-lg font-bold">Your application</h2>{app ? <div className="rounded-2xl bg-slate-50 p-4"><div className="text-sm text-slate-500">{app.ref}</div><div className="text-xl font-bold mt-1">{app.status}</div>{app.status === 'Waiting' && <div className="text-sm mt-1">Position {E.queuePosition(s, app.id)} for {s.estates.find(e => e.id === app.estateId)?.name}</div>}{app.status === 'Offered' && <OfferBox appId={app.id} />}</div> : <p className="text-sm">No application found.</p>}</div>
 }
 function OfferBox({ appId }: { appId: string }) {
   const s = useStore(); const a = s.applications.find(x => x.id === appId)!; const u = s.units.find(x => x.id === a.offeredUnitId)!
@@ -144,25 +138,21 @@ function DocsTab({ leaseId }: { leaseId: string }) {
   const s = useStore(); const docs = s.docs.filter(d => d.ownerType === 'lease' && d.ownerId === leaseId)
   return <div><h2 className="text-lg font-bold mb-2">Documents</h2><ul className="divide-y divide-slate-100">{docs.map(d => <li key={d.id} className="py-2.5 flex gap-3 items-center"><FileText size={18} className="text-slate-400" /><div className="min-w-0"><div className="text-sm font-medium truncate">{d.name}</div><div className="text-xs text-slate-500">{fmtDate(d.uploadedAt)}</div></div></li>)}</ul><p className="text-xs text-slate-500 mt-3">Open any of these as staff from the account's documents panel.</p></div>
 }
-function InboxTab({ phone, email }: { phone: string; email: string }) {
-  const s = useStore(); const ms = s.messages.filter(m => m.to === phone || (email && m.to === email)).slice(0, 20)
-  return <div><h2 className="text-lg font-bold mb-2">Notifications</h2><ul className="space-y-2">{ms.map(m => <li key={m.id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="text-xs text-slate-500">{m.channel} · {fmtDateTime(m.sentAt)}</div>{m.body}</li>)}</ul></div>
-}
-
-function ApplyForm({ phone, onDone }: { phone: string; onDone: () => void }) {
+function ApplyForm({ phone, preset, onDone }: { phone: string; preset?: ApplyPreset; onDone: () => void }) {
   const s = useStore()
   const sample = [...mockRegistry.entries()].find(([id]) => !s.persons.some(p => p.nationalId === id))
-  const [f, setF] = useState({ nationalId: '', name: '', dob: '', phone, estateId: s.estates[0].id, household: '3', income: 'Middle', consent: false })
+  const [f, setF] = useState({ nationalId: '', name: '', dob: '', phone, estateId: preset?.estateId || s.estates[0].id, household: '3', income: 'Middle', consent: false })
   const [done, setDone] = useState('')
   if (done) return <div className="pt-6 space-y-3"><h2 className="text-xl font-bold">Thank you</h2><p className="text-sm">{done}</p><button className="w-full rounded-xl ring-1 ring-slate-300 py-3" onClick={onDone}>Back</button></div>
   return <div className="space-y-2.5">
     <h2 className="text-xl font-bold">Apply for a house</h2>
+    {preset && <p className="rounded-xl bg-sky-50 text-sky-900 p-2.5 text-[13px]">Applying after viewing <b>{preset.label}</b>. You join the waiting list for a {preset.bedrooms ? `${preset.bedrooms}-bedroom ` : ''}{preset.kind.toLowerCase()} in this estate.</p>}
     {sample && <button className="text-xs text-brand-700 underline" onClick={() => setF({ ...f, nationalId: sample[0], name: sample[1].name, dob: sample[1].dob, phone: f.phone || '0995550101' })}>Fill with a sample person from the mock register</button>}
     {([['nationalId', 'National ID number'], ['name', 'Full name as on ID'], ['dob', 'Date of birth (YYYY-MM-DD)'], ['phone', 'Phone']] as const).map(([k, l]) => <input key={k} aria-label={l} placeholder={l} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" value={f[k]} onChange={e => setF({ ...f, [k]: k === 'nationalId' ? e.target.value.toUpperCase() : e.target.value })} />)}
     <select aria-label="Estate" className="w-full rounded-xl border border-slate-300 px-3 py-2.5" value={f.estateId} onChange={e => setF({ ...f, estateId: e.target.value })}>{s.estates.map(e => <option key={e.id} value={e.id}>{e.name}, {e.city}</option>)}</select>
     <div className="grid grid-cols-2 gap-2"><select aria-label="Income band" className="rounded-xl border border-slate-300 px-3 py-2.5" value={f.income} onChange={e => setF({ ...f, income: e.target.value })}><option>Low</option><option>Middle</option><option>High</option></select><input aria-label="Household size" className="rounded-xl border border-slate-300 px-3 py-2.5" value={f.household} onChange={e => setF({ ...f, household: e.target.value })} /></div>
     <label className="flex gap-2 text-[13px]"><input type="checkbox" checked={f.consent} onChange={e => setF({ ...f, consent: e.target.checked })} />I agree that MHC may check my national ID with NRB.</label>
-    <button className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold" onClick={() => { const r = act(st => E.createApplication(st, { nationalId: f.nationalId, name: f.name, dob: f.dob, gender: 'F', phone: f.phone.replace(/\s/g, ''), email: '', language: 'en', employer: '', estateId: f.estateId, kind: 'House', bedrooms: 2, incomeBand: f.income as 'Middle', household: Number(f.household) || 1, employerScheme: false, channel: 'Mobile app', consent: f.consent })); if (r) setDone(r.result.status === 'Verified' ? `Application ${r.app.ref} received and your ID is verified. You are number ${E.queuePosition(getState(), r.app.id)} on the waiting list. You can now sign in with this phone number to track it.` : r.result.status === 'Unavailable' ? `Application ${r.app.ref} received. We will verify your ID shortly and send an SMS.` : `We could not accept the application: ${r.result.reason}`) }}>Submit application</button>
+    <button className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold" onClick={() => { const r = act(st => E.createApplication(st, { nationalId: f.nationalId, name: f.name, dob: f.dob, gender: 'F', phone: f.phone.replace(/\s/g, ''), email: '', language: 'en', employer: '', estateId: f.estateId, kind: preset?.kind || 'House', bedrooms: preset?.bedrooms || 2, incomeBand: f.income as 'Middle', household: Number(f.household) || 1, employerScheme: false, channel: 'Mobile app', consent: f.consent })); if (r) setDone(r.result.status === 'Verified' ? `Application ${r.app.ref} received and your ID is verified. You are number ${E.queuePosition(getState(), r.app.id)} on the waiting list. You can now sign in with this phone number to track it.` : r.result.status === 'Unavailable' ? `Application ${r.app.ref} received. We will verify your ID shortly and send an SMS.` : `We could not accept the application: ${r.result.reason}`) }}>Submit application</button>
     <button className="w-full py-2 text-sm" onClick={onDone}>Cancel</button>
   </div>
 }

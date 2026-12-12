@@ -52,7 +52,7 @@ const NAV = [
   ] },
 ]
 const ALL = NAV.flatMap(g => g.items)
-const route = () => { const h = location.hash.replace('#', ''); return ALL.some(i => i.id === h) ? h : 'dashboard' }
+const route = () => { const h = location.hash.replace('#', '').split('/')[0]; return ALL.some(i => i.id === h) ? h : 'dashboard' }
 
 export default function App() {
   const s = useStore(); const ui = useUi()
