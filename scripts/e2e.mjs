@@ -76,6 +76,9 @@ const pin = await page.locator('b.font-mono').textContent(); await page.fill('in
 await page.waitForSelector('text=Amount due'); await page.screenshot({ path: `${shots}/tenant-home.png` })
 await page.locator('nav button:has-text("Pay")').click(); await page.fill('input[inputmode=numeric]', '20000'); await page.locator('button:has-text("Pay MWK")').click(); await page.waitForTimeout(1800)
 log('app pay:', await page.locator('text=/Paid. Receipt/').textContent())
+await page.locator('nav button:has-text("Alerts")').click(); await page.waitForSelector('text=Payment received'); await page.screenshot({ path: `${shots}/tenant-alerts.png` }); log('app alerts:', await page.locator('[role=tablist] + div button').count())
+await page.goto(url + '#tenant-app/houses'); await page.reload(); await page.waitForSelector('text=Houses available'); await page.screenshot({ path: `${shots}/tenant-houses.png` })
+await page.locator('li > button').first().click(); await page.click('text=Apply for this house'); log('houses apply preset:', await page.locator('text=/Applying after viewing/').textContent())
 
 // 7. Maintenance flow with approval limit (maintenance officer)
 await page.goto(url + '#maintenance')
