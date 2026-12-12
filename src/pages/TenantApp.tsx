@@ -1,7 +1,15 @@
 import { useState } from 'react'
-import { Home, Wallet, FileText, Wrench, Bell, LogOut, ListOrdered, Building2 } from 'lucide-react'
+import { Home, Wallet, FileText, Wrench, Bell, LogOut, ListOrdered, Building2, Download, Smartphone } from 'lucide-react'
 import { DashboardTab, AlertsTab, HousesTab, useUnread, type Tab, type ApplyPreset } from './TenantPortal'
-import { useStore, act, getState } from '../store/store'
+
+// The Android app is built by .github/workflows/pages.yml and published next to the site.
+export const APK_URL = './MHC-Tenant.apk'
+export const APK_RELEASE_URL = 'https://github.com/ekbn79/MHC/releases/tag/android-latest'
+function Toasts() {
+  const ui = useUi()
+  return <div className="fixed bottom-20 inset-x-4 z-[60] space-y-2" aria-live="polite">{ui.toasts.map(t => <div key={t.id} className={cx('rounded-lg px-4 py-3 text-sm shadow-lg', t.kind === 'ok' ? 'bg-[#0f1b2d] text-white' : 'bg-flag text-white')}>{t.text}</div>)}</div>
+}
+import { useStore, act, getState, useUi } from '../store/store'
 import * as E from '../store/engine'
 import { PageHeader, Card, Note, Select, cx } from '../components/ui'
 import { statement } from '../components/Drawers'
@@ -9,7 +17,7 @@ import { mwk, fmtDate, fmtDateTime } from '../lib/format'
 import { REPAIR_CATEGORIES } from '../data/defaults'
 import { mockRegistry } from '../integrations/adapters'
 
-export default function TenantApp() {
+export default function TenantApp({ standalone = false }: { standalone?: boolean }) {
   const s = useStore()
   const [phone, setPhone] = useState(''); const [stage, setStage] = useState<'phone' | 'otp' | 'in' | 'apply' | 'houses'>(() => location.hash.startsWith('#tenant-app/houses') ? 'houses' : 'phone')
   const [preset, setPreset] = useState<ApplyPreset | undefined>()
@@ -26,55 +34,67 @@ export default function TenantApp() {
     setStage('otp'); setErr('')
   }
   const demo = s.leases.filter(l => l.status === 'Active').slice(0, 6).map(l => s.persons.find(p => p.id === l.personId)!)
+  const phoneUi = (
+      <div className={standalone ? 'bg-white h-[100dvh] flex flex-col' : 'rounded-[2.1rem] bg-white overflow-hidden h-[720px] flex flex-col'}>
+        <div className={cx('bg-[#0f1b2d] text-white px-5 pb-4', standalone ? 'pt-[max(1.25rem,env(safe-area-inset-top))]' : 'pt-5')}>
+          <div className="flex items-center justify-between"><div className="font-bold">MHC Tenant</div>{stage === 'in' && <div className="flex items-center gap-4"><button aria-label={`Notifications, ${unread} unread`} className="relative" onClick={() => setTab('alerts')}><Bell size={19} />{unread > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-flag text-[10px] font-bold grid place-items-center">{unread}</span>}</button><button aria-label="Sign out" onClick={() => { setStage('phone'); setPhone(''); setCode('') }}><LogOut size={18} /></button></div>}{stage === 'houses' && <button className="text-[13px] underline" onClick={() => setStage('phone')}>Sign in</button>}</div>
+          {stage === 'in' && person && <div className="text-[13px] text-slate-300 mt-1">{person.name}{lease && <> · Acc {lease.accNo}</>}</div>}
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 text-[15px]">
+          {stage === 'phone' && <div className="space-y-3 pt-6">
+            <h2 className="text-xl font-bold">Sign in</h2>
+            <p className="text-sm text-slate-600">Enter the phone number on your MHC account. We will send a one-time PIN.</p>
+            <input className="w-full rounded-xl border border-slate-300 px-3 py-3" inputMode="tel" placeholder="0999 123 456" value={phone} onChange={e => setPhone(e.target.value)} aria-label="Phone number" />
+            <button onClick={sendOtp} disabled={phone.replace(/\D/g, '').length < 10} className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold disabled:opacity-50">Send PIN</button>
+            <button onClick={() => { setPreset(undefined); setStage('apply') }} className="w-full rounded-xl ring-1 ring-slate-300 py-3 font-medium">New here? Apply for a house</button>
+            <button onClick={() => setStage('houses')} className="w-full rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 ring-1 ring-amber-200 p-4 text-left flex gap-3 items-center"><Building2 className="text-amber-700 shrink-0" /><div><div className="font-semibold">Browse vacant houses</div><div className="text-[13px] text-slate-600">{s.units.filter(u => u.status === 'Vacant' && u.kind !== 'Plot').length} MHC houses and flats to rent now, plus houses for sale.</div></div></button>
+            {standalone && <label className="block rounded-xl bg-slate-50 p-3 text-[13px] text-slate-600">Demo: try it as a sample tenant<select aria-label="Sample tenant" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 bg-white" value="" onChange={e => setPhone(e.target.value)}><option value="">Choose a tenant…</option>{demo.map(p => <option key={p.id} value={p.phone}>{p.name} · {p.phone}</option>)}</select></label>}
+            {!standalone && <a href={APK_URL} className="flex items-center gap-3 rounded-2xl bg-[#0f1b2d] text-white p-3.5"><Download size={20} className="shrink-0" /><div><div className="font-semibold text-[14px]">Get the Android app</div><div className="text-[12px] text-slate-300">Download the APK and install it on your phone</div></div></a>}
+          </div>}
+          {stage === 'otp' && <div className="space-y-3 pt-6">
+            <h2 className="text-xl font-bold">Enter PIN</h2>
+            <p className="text-sm text-slate-600">Sent by SMS to {phone}. (In this demo it is <b className="font-mono">{otp}</b>, also shown in the SMS log.)</p>
+            <input className="w-full rounded-xl border border-slate-300 px-3 py-3 text-center text-2xl tracking-[0.4em] font-mono" inputMode="numeric" maxLength={6} value={code} onChange={e => setCode(e.target.value)} aria-label="One-time PIN" />
+            {err && <p className="text-sm text-flag">{err}</p>}
+            <button onClick={() => code === otp ? (setStage('in'), setTab('home'), act(st => E.audit(st, 'Tenant app sign-in', phone, 'OTP verified'))) : setErr('That PIN is not right. Try again.')} className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold">Verify</button>
+          </div>}
+          {stage === 'apply' && <ApplyForm phone={phone} preset={preset} onDone={() => setStage('phone')} />}
+          {stage === 'houses' && <HousesTab onApply={p => { setPreset(p); setStage('apply') }} />}
+          {stage === 'in' && person && <>
+            {tab === 'home' && (lease ? <DashboardTab person={person} lease={lease} go={setTab} /> : <HomeTab personId={person.id} />)}
+            {tab === 'pay' && lease && <PayTab accNo={lease.accNo} phone={phone} done={() => setTab('home')} />}
+            {tab === 'statement' && lease && <StatementTab accNo={lease.accNo} />}
+            {tab === 'repairs' && lease && <RepairsTab leaseId={lease.id} />}
+            {tab === 'docs' && lease && <DocsTab leaseId={lease.id} />}
+            {tab === 'alerts' && <AlertsTab person={person} lease={lease} go={setTab} />}
+            {tab === 'houses' && <HousesTab signedIn={!!lease} />}
+            {!lease && !['home', 'alerts', 'houses'].includes(tab) && <p className="text-sm text-slate-600">You do not have a tenancy yet.</p>}
+          </>}
+        </div>
+        {stage === 'in' && <nav className="grid grid-cols-6 border-t border-slate-200 text-[10px] pb-[env(safe-area-inset-bottom)]">
+          {([['home', Home, 'Home'], ['pay', Wallet, 'Pay'], ['statement', ListOrdered, 'Statement'], ['repairs', Wrench, 'Repairs'], ['houses', Building2, 'Houses'], ['alerts', Bell, 'Alerts']] as const).map(([id, I, l]) => <button key={id} onClick={() => setTab(id)} className={cx('relative flex flex-col items-center gap-0.5 py-2.5', tab === id ? 'text-brand-600 font-semibold' : 'text-slate-500')}><I size={19} />{l}{id === 'alerts' && unread > 0 && <span className="absolute top-1.5 right-[22%] size-2 rounded-full bg-flag" />}</button>)}
+        </nav>}
+      </div>
+  )
+  if (standalone) return <>{phoneUi}<Toasts /></>
   return (
     <>
       <PageHeader title="Tenant mobile app and web portal" sub="The same functions as USSD plus documents, photos for repairs and push notifications. Sign-in is by phone number and a one-time PIN sent by SMS." />
       <div className="grid lg:grid-cols-[400px_minmax(0,1fr)] gap-6 items-start">
         <div className="mx-auto w-[370px] max-w-full rounded-[2.6rem] bg-[#111] p-3 shadow-2xl">
-          <div className="rounded-[2.1rem] bg-white overflow-hidden h-[720px] flex flex-col">
-            <div className="bg-[#0f1b2d] text-white px-5 pt-5 pb-4">
-              <div className="flex items-center justify-between"><div className="font-bold">MHC Tenant</div>{stage === 'in' && <div className="flex items-center gap-4"><button aria-label={`Notifications, ${unread} unread`} className="relative" onClick={() => setTab('alerts')}><Bell size={19} />{unread > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-flag text-[10px] font-bold grid place-items-center">{unread}</span>}</button><button aria-label="Sign out" onClick={() => { setStage('phone'); setPhone(''); setCode('') }}><LogOut size={18} /></button></div>}{stage === 'houses' && <button className="text-[13px] underline" onClick={() => setStage('phone')}>Sign in</button>}</div>
-              {stage === 'in' && person && <div className="text-[13px] text-slate-300 mt-1">{person.name}{lease && <> · Acc {lease.accNo}</>}</div>}
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 text-[15px]">
-              {stage === 'phone' && <div className="space-y-3 pt-6">
-                <h2 className="text-xl font-bold">Sign in</h2>
-                <p className="text-sm text-slate-600">Enter the phone number on your MHC account. We will send a one-time PIN.</p>
-                <input className="w-full rounded-xl border border-slate-300 px-3 py-3" inputMode="tel" placeholder="0999 123 456" value={phone} onChange={e => setPhone(e.target.value)} aria-label="Phone number" />
-                <button onClick={sendOtp} disabled={phone.replace(/\D/g, '').length < 10} className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold disabled:opacity-50">Send PIN</button>
-                <button onClick={() => { setPreset(undefined); setStage('apply') }} className="w-full rounded-xl ring-1 ring-slate-300 py-3 font-medium">New here? Apply for a house</button>
-                <button onClick={() => setStage('houses')} className="w-full rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 ring-1 ring-amber-200 p-4 text-left flex gap-3 items-center"><Building2 className="text-amber-700 shrink-0" /><div><div className="font-semibold">Browse vacant houses</div><div className="text-[13px] text-slate-600">{s.units.filter(u => u.status === 'Vacant' && u.kind !== 'Plot').length} MHC houses and flats to rent now, plus houses for sale.</div></div></button>
-              </div>}
-              {stage === 'otp' && <div className="space-y-3 pt-6">
-                <h2 className="text-xl font-bold">Enter PIN</h2>
-                <p className="text-sm text-slate-600">Sent by SMS to {phone}. (In this demo it is <b className="font-mono">{otp}</b>, also shown in the SMS log.)</p>
-                <input className="w-full rounded-xl border border-slate-300 px-3 py-3 text-center text-2xl tracking-[0.4em] font-mono" inputMode="numeric" maxLength={6} value={code} onChange={e => setCode(e.target.value)} aria-label="One-time PIN" />
-                {err && <p className="text-sm text-flag">{err}</p>}
-                <button onClick={() => code === otp ? (setStage('in'), setTab('home'), act(st => E.audit(st, 'Tenant app sign-in', phone, 'OTP verified'))) : setErr('That PIN is not right. Try again.')} className="w-full rounded-xl bg-brand-600 text-white py-3 font-semibold">Verify</button>
-              </div>}
-              {stage === 'apply' && <ApplyForm phone={phone} preset={preset} onDone={() => setStage('phone')} />}
-              {stage === 'houses' && <HousesTab onApply={p => { setPreset(p); setStage('apply') }} />}
-              {stage === 'in' && person && <>
-                {tab === 'home' && (lease ? <DashboardTab person={person} lease={lease} go={setTab} /> : <HomeTab personId={person.id} />)}
-                {tab === 'pay' && lease && <PayTab accNo={lease.accNo} phone={phone} done={() => setTab('home')} />}
-                {tab === 'statement' && lease && <StatementTab accNo={lease.accNo} />}
-                {tab === 'repairs' && lease && <RepairsTab leaseId={lease.id} />}
-                {tab === 'docs' && lease && <DocsTab leaseId={lease.id} />}
-                {tab === 'alerts' && <AlertsTab person={person} lease={lease} go={setTab} />}
-                {tab === 'houses' && <HousesTab signedIn={!!lease} />}
-                {!lease && !['home', 'alerts', 'houses'].includes(tab) && <p className="text-sm text-slate-600">You do not have a tenancy yet.</p>}
-              </>}
-            </div>
-            {stage === 'in' && <nav className="grid grid-cols-6 border-t border-slate-200 text-[10px]">
-              {([['home', Home, 'Home'], ['pay', Wallet, 'Pay'], ['statement', ListOrdered, 'Statement'], ['repairs', Wrench, 'Repairs'], ['houses', Building2, 'Houses'], ['alerts', Bell, 'Alerts']] as const).map(([id, I, l]) => <button key={id} onClick={() => setTab(id)} className={cx('relative flex flex-col items-center gap-0.5 py-2.5', tab === id ? 'text-brand-600 font-semibold' : 'text-slate-500')}><I size={19} />{l}{id === 'alerts' && unread > 0 && <span className="absolute top-1.5 right-[22%] size-2 rounded-full bg-flag" />}</button>)}
-            </nav>}
-          </div>
+          {phoneUi}
         </div>
         <div className="space-y-4">
           <Card title="Try it as a tenant">
             <p className="text-sm text-slate-600 mb-2">Pick a tenant to fill in their phone number, then press Send PIN.</p>
             <Select value="" onChange={e => { setPhone(e.target.value); setStage('phone') }}><option value="">Choose a tenant…</option>{demo.map(p => <option key={p.id} value={p.phone}>{p.name} · {p.phone}</option>)}</Select>
             <div className="mt-3"><Note>A phone number that is not on file opens the application form, which runs the same NRIS check as the counter.</Note></div>
+          </Card>
+          <Card title={<span className="flex items-center gap-2"><Smartphone size={17} />Install on Android</span>}>
+            <p className="text-sm text-slate-700">The tenant app is also packaged as an Android app. It opens straight into this tenant app, with the vacant houses page, and keeps its own sample data on the phone.</p>
+            <div className="flex flex-wrap gap-2 mt-3"><a href={APK_URL} className="inline-flex items-center gap-2 rounded-lg bg-brand-600 text-white px-3 py-2 text-sm font-semibold"><Download size={16} />Download APK</a><a href={APK_RELEASE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-lg ring-1 ring-slate-300 px-3 py-2 text-sm">Release page</a></div>
+            <ol className="text-[13px] list-decimal ml-5 mt-3 space-y-0.5 text-slate-600"><li>Open the download on an Android phone (Android 8 or later).</li><li>When asked, allow your browser or Files app to install unknown apps.</li><li>Open <b>MHC Tenant</b> and pick a sample tenant on the sign-in screen.</li></ol>
+            <div className="mt-3"><Note tone="warn">Demo build signed with a test key, not from Google Play. Android may warn that the app is from an unknown developer.</Note></div>
           </Card>
           <Card title="What the app does">
             <ul className="text-sm list-disc ml-5 space-y-1 text-slate-700"><li><b>Dashboard</b>: amount due with an up-to-date / due / overdue status, alerts, rent and payment totals, a 6-month billed vs paid chart, open repairs and the tenant's house.</li><li><b>Notifications and alerts</b>: rent due and overdue, payments received, payment plan and repair updates, estate announcements, plus the SMS and email history and alert settings. The bell shows the unread count.</li><li><b>Vacant houses</b>: a public advertising page of vacant MHC houses and flats to rent and houses for sale, with filters and an Apply button that starts an application for that estate. <a className="text-brand-700 underline" href="#tenant-app/houses" onClick={() => { setStage('houses') }}>Open it without signing in</a>.</li></ul>

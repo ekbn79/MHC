@@ -1,4 +1,4 @@
-name: Build and deploy to GitHub Pages
+name: Build and deploy (site + Android APK)
 
 on:
   push:
@@ -8,15 +8,13 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,18 +36,74 @@ jobs:
           npx playwright install --with-deps chromium
           mkdir -p e2e-shots
           node scripts/e2e.mjs "$PWD/dist-single/index.html" e2e-shots
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+      - uses: actions/upload-artifact@v4
         with:
+          name: site
           path: dist
+
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to publish the APK on the android-latest release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - name: Build tenant app web bundle and sync into the Android project
+        run: |
+          npm run build:android-web
+          npx cap sync android
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }}
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk MHC-Tenant.apk && ls -l MHC-Tenant.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: MHC-Tenant.apk
+      - name: Publish to the android-latest release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="MHC Tenant demo app, version 1.0.${{ github.run_number }} built from ${GITHUB_SHA::7}. Android 8 or later. Signed with a demo key (not Google Play): allow installs from unknown sources. Sample data only."
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release edit android-latest --notes "$NOTES"
+          else
+            gh release create android-latest --title "MHC Tenant Android app" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
+          gh release upload android-latest MHC-Tenant.apk --clobber
 
   deploy:
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: [web, android]
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
       - id: deployment
         uses: actions/deploy-pages@v4
