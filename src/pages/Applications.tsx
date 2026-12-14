@@ -4,6 +4,7 @@ import * as E from '../store/engine'
 import { Card, PageHeader, Table, Td, Badge, Link, Select, Input, Btn, Modal, Field, Note, Tabs, KV } from '../components/ui'
 import { mwk, fmtDate } from '../lib/format'
 import type { Application, UnitKind } from '../lib/types'
+import { districtOfCity } from '../data/languages'
 import { mockRegistry } from '../integrations/adapters'
 
 export default function Applications() {
@@ -65,10 +66,11 @@ function OfferModal({ app, onClose }: { app: Application; onClose: () => void })
 function NewApplication({ onDone }: { onDone: () => void }) {
   const s = useStore()
   const demo = [...mockRegistry.entries()].filter(([id]) => !s.persons.some(p => p.nationalId === id)).slice(0, 5)
-  const blank = { nationalId: '', name: '', dob: '', gender: 'F' as 'F' | 'M', phone: '', email: '', language: 'en' as 'en' | 'ny', employer: '', estateId: s.estates[0].id, kind: 'House' as UnitKind, bedrooms: 2, incomeBand: 'Middle' as 'Low' | 'Middle' | 'High', household: 4, employerScheme: false, channel: 'Office' as const, consent: false }
+  const districtLang = (estateId: string) => { const e = s.estates.find(x => x.id === estateId); return e ? districtOfCity(e.city) : undefined }
+  const blank = { nationalId: '', name: '', dob: '', gender: 'F' as 'F' | 'M', phone: '', email: '', language: (districtLang(s.estates[0].id)?.lang || 'en') as 'en' | 'ny', langAuto: true, employer: '', estateId: s.estates[0].id, kind: 'House' as UnitKind, bedrooms: 2, incomeBand: 'Middle' as 'Low' | 'Middle' | 'High', household: 4, employerScheme: false, channel: 'Office' as const, consent: false }
   const [f, setF] = useState(blank)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
-  const submit = () => { const r = act(st => E.createApplication(st, { ...f, bedrooms: Number(f.bedrooms), household: Number(f.household) }), r => r.result.status === 'Verified' ? `${r.app.ref} accepted. NRIS verified. Queue position ${E.queuePosition(s, r.app.id) || 'updated'}.` : r.result.status === 'Unavailable' ? `${r.app.ref} saved as pending verification (NRIS unavailable).` : `${r.app.ref} rejected: ${r.result.reason}`); if (r) { setF(blank); onDone() } }
+  const submit = () => { const { langAuto: _auto, ...inp } = f; const r = act(st => E.createApplication(st, { ...inp, bedrooms: Number(f.bedrooms), household: Number(f.household) }), r => r.result.status === 'Verified' ? `${r.app.ref} accepted. NRIS verified. Queue position ${E.queuePosition(s, r.app.id) || 'updated'}.` : r.result.status === 'Unavailable' ? `${r.app.ref} saved as pending verification (NRIS unavailable).` : `${r.app.ref} rejected: ${r.result.reason}`); if (r) { setF(blank); onDone() } }
   return <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-4">
     <Card title="Application at the counter">
       <div className="grid sm:grid-cols-2 gap-3">
@@ -79,8 +81,8 @@ function NewApplication({ onDone }: { onDone: () => void }) {
         <Field label="Mobile number"><Input value={f.phone} onChange={set('phone')} inputMode="tel" placeholder="0999 123 456" /></Field>
         <Field label="Email (optional)"><Input value={f.email} onChange={set('email')} /></Field>
         <Field label="Employer"><Input value={f.employer} onChange={set('employer')} /></Field>
-        <Field label="Message language"><Select value={f.language} onChange={set('language')}><option value="en">English</option><option value="ny">Chichewa</option></Select></Field>
-        <Field label="Estate wanted"><Select value={f.estateId} onChange={set('estateId')}>{s.estates.map(e => <option key={e.id} value={e.id}>{e.name}, {e.city}</option>)}</Select></Field>
+        <Field label="Message language" hint={f.langAuto ? `Detected from the estate's district (${districtLang(f.estateId)?.name || 'unknown'}). Change it if the applicant prefers another.` : undefined}><Select value={f.language} onChange={e => setF({ ...f, language: e.target.value as 'en' | 'ny', langAuto: false })}><option value="en">English</option><option value="ny">Chichewa</option></Select></Field>
+        <Field label="Estate wanted"><Select value={f.estateId} onChange={e => { const d = districtLang(e.target.value); setF({ ...f, estateId: e.target.value, ...(f.langAuto && d ? { language: d.lang } : {}) }) }}>{s.estates.map(e => <option key={e.id} value={e.id}>{e.name}, {e.city}</option>)}</Select></Field>
         <Field label="Unit type and size"><div className="flex gap-2"><Select value={f.kind} onChange={set('kind')}><option>House</option><option>Flat</option></Select><Select value={f.bedrooms} onChange={set('bedrooms')}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} bed</option>)}</Select></div></Field>
         <Field label="Income band"><Select value={f.incomeBand} onChange={set('incomeBand')}><option>Low</option><option>Middle</option><option>High</option></Select></Field>
         <Field label="Household size"><Input type="number" min={1} max={15} value={f.household} onChange={set('household')} /></Field>
