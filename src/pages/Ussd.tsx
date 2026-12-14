@@ -4,12 +4,11 @@ import * as E from '../store/engine'
 import { Card, PageHeader, Select, Note, cx } from '../components/ui'
 import { fmtDate, fmtDateTime } from '../lib/format'
 import { REPAIR_CATEGORIES } from '../data/defaults'
+import { STRINGS, fmtDateL } from '../i18n/strings'
+import { DISTRICTS } from '../data/languages'
 
 type Sess = { step: string; acc?: string; lang: 'en' | 'ny'; amount?: number; wallet?: 'Airtel Money' | 'TNM Mpamba'; cat?: string; email?: string }
-const T = {
-  en: { menu: 'MHC Housing\n1. Balance and last payment\n2. Pay rent\n3. Mini statement\n4. Repairs\n5. Payment plan\n6. Application status\n7. Update email\n0. Help\n00. Chichewa', acc: 'Enter your MHC account number:' },
-  ny: { menu: 'MHC Nyumba\n1. Ngongole ndi malipiro omaliza\n2. Lipira lendi\n3. Mbiri yachidule\n4. Kukonza nyumba\n5. Ndondomeko yolipira\n6. Pempho la nyumba\n7. Sinthani imelo\n0. Thandizo\n00. English', acc: 'Lowetsani nambala ya akaunti yanu ya MHC:' },
-}
+const T = { en: STRINGS.en.ussd, ny: STRINGS.ny.ussd }
 
 export default function Ussd() {
   const s = useStore()
@@ -19,6 +18,7 @@ export default function Ussd() {
     return [...ten, ...app, { phone: '0888000111', label: 'Unregistered number' }]
   }, [s.leases.length, s.applications.length])
   const [phone, setPhone] = useState(phones[0].phone)
+  const [cell, setCell] = useState('Lilongwe') // district of the mobile mast, as the USSD aggregator reports it
   const [dial, setDial] = useState(s.config.ussdCode)
   const [sess, setSess] = useState<Sess | null>(null)
   const [screen, setScreen] = useState(''); const [ended, setEnded] = useState(false); const [input, setInput] = useState('')
@@ -26,9 +26,10 @@ export default function Ussd() {
   const linkedAcc = s.leases.find(l => l.personId === person?.id && l.status !== 'Ended')?.accNo
 
   const start = () => {
-    if (dial.trim() !== s.config.ussdCode) { setScreen('Unknown service code.'); setEnded(true); setSess({ step: 'end', lang: 'en' }); return }
-    const lang = person?.language || 'en'
-    act(st => E.logInt(st, 'USSD aggregator', 'In', `Session ${st.config.ussdCode} opened from ${phone}`, 'OK', 180))
+    if (dial.trim() !== s.config.ussdCode) { setScreen(T.en.unknownCode); setEnded(true); setSess({ step: 'end', lang: 'en' }); return }
+    // Language detector: the caller's own choice on their MHC record, otherwise the language of the district they are calling from.
+    const lang = person?.language || DISTRICTS.find(d => d.name === cell)?.lang || 'en'
+    act(st => E.logInt(st, 'USSD aggregator', 'In', `Session ${st.config.ussdCode} opened from ${phone}${person ? '' : ` (${cell} district, ${lang === 'ny' ? 'Chichewa' : 'English'} menu)`}`, 'OK', 180))
     setSess({ step: 'main', lang, acc: linkedAcc }); setScreen(T[lang].menu); setEnded(false); setInput('')
   }
   const end = (text: string) => { setScreen(text); setEnded(true); setSess(x => x && { ...x, step: 'end' }) }
@@ -36,7 +37,7 @@ export default function Ussd() {
 
   const send = () => {
     if (!sess) return
-    const v = input.trim(); const st = getState(); const L = sess.lang
+    const v = input.trim(); const st = getState(); const L = sess.lang; const U = T[L]; const fd = (d: string) => fmtDateL(L, d)
     const needAcc = (n: Sess, then: string) => { if (n.acc) return false; go({ ...n, step: 'askAcc:' + then }, T[L].acc); return true }
     const info = sess.acc ? E.validateAccount(st, sess.acc) : null
     switch (true) {
@@ -46,64 +47,64 @@ export default function Ussd() {
         return menu(v, sess)
       }
       case sess.step.startsWith('askAcc:'): {
-        const ok = E.validateAccount(st, v); if (!ok) return end('Account not found. Check the number on your bill and try again.')
+        const ok = E.validateAccount(st, v); if (!ok) return end(U.accNotFound)
         return menu(sess.step.split(':')[1], { ...sess, acc: v })
       }
       case sess.step === 'pay': {
-        if (v === '1') return go({ ...sess, step: 'wallet', amount: info!.due }, `Pay with:\n1. Airtel Money\n2. TNM Mpamba`)
-        if (v === '2') return go({ ...sess, step: 'payOther' }, 'Enter amount in MWK:')
-        return end('Invalid choice.')
+        if (v === '1') return go({ ...sess, step: 'wallet', amount: info!.due }, U.payWith)
+        if (v === '2') return go({ ...sess, step: 'payOther' }, U.enterAmount)
+        return end(U.invalidChoice)
       }
-      case sess.step === 'payOther': { const a = Number(v.replace(/\D/g, '')); if (!a) return end('Invalid amount.'); return go({ ...sess, step: 'wallet', amount: a }, 'Pay with:\n1. Airtel Money\n2. TNM Mpamba') }
-      case sess.step === 'wallet': { const w = v === '1' ? 'Airtel Money' : v === '2' ? 'TNM Mpamba' : null; if (!w) return end('Invalid choice.'); return go({ ...sess, step: 'pin', wallet: w }, `Pay MWK ${E.mwkPlain(sess.amount!)} to MHC acc ${sess.acc} (${info?.name}).\nEnter your ${w} PIN to confirm:`) }
+      case sess.step === 'payOther': { const a = Number(v.replace(/\D/g, '')); if (!a) return end(U.invalidAmount); return go({ ...sess, step: 'wallet', amount: a }, U.payWith) }
+      case sess.step === 'wallet': { const w = v === '1' ? 'Airtel Money' : v === '2' ? 'TNM Mpamba' : null; if (!w) return end(U.invalidChoice); return go({ ...sess, step: 'pin', wallet: w }, U.confirmPay(E.mwkPlain(sess.amount!), sess.acc!, info?.name || '', w)) }
       case sess.step === 'pin': {
-        if (!/^\d{4}$/.test(v)) return end('Wrong PIN format. Payment cancelled.')
+        if (!/^\d{4}$/.test(v)) return end(U.wrongPinFormat)
         const r = act(x => E.mobilePush(x, sess.wallet!, phone, sess.amount!, sess.acc!))
-        return end(r?.status === 'Matched' ? `Payment of MWK ${E.mwkPlain(sess.amount!)} sent. Receipt ${r.receiptNo} will arrive by SMS. Zikomo!` : 'Payment could not be completed.')
+        return end(r?.status === 'Matched' ? U.paySent(E.mwkPlain(sess.amount!), r.receiptNo) : U.payFailed)
       }
       case sess.step === 'rep': {
-        if (v === '1') return go({ ...sess, step: 'repCat' }, 'Choose problem:\n' + REPAIR_CATEGORIES.map((c, i) => `${i + 1}. ${c}`).join('\n'))
-        if (v === '2') { const l = st.leases.find(x => x.accNo === sess.acc); const ms = st.maintenance.filter(m => m.unitId === l?.unitId).slice(0, 3); return end(ms.length ? ms.map(m => `${m.ref} ${m.category}: ${m.status}`).join('\n') : 'No repair requests on this account.') }
-        return end('Invalid choice.')
+        if (v === '1') return go({ ...sess, step: 'repCat' }, U.chooseProblem + '\n' + REPAIR_CATEGORIES.map((c, i) => `${i + 1}. ${STRINGS[L].repairCat[c] || c}`).join('\n'))
+        if (v === '2') { const l = st.leases.find(x => x.accNo === sess.acc); const ms = st.maintenance.filter(m => m.unitId === l?.unitId).slice(0, 3); return end(ms.length ? ms.map(m => `${m.ref} ${STRINGS[L].repairCat[m.category] || m.category}: ${STRINGS[L].maintStatus[m.status] || m.status}`).join('\n') : U.noRepairs) }
+        return end(U.invalidChoice)
       }
-      case sess.step === 'repCat': { const c = REPAIR_CATEGORIES[Number(v) - 1]; if (!c) return end('Invalid choice.'); return go({ ...sess, step: 'repDesc', cat: c }, 'Describe the problem briefly:') }
+      case sess.step === 'repCat': { const c = REPAIR_CATEGORIES[Number(v) - 1]; if (!c) return end(U.invalidChoice); return go({ ...sess, step: 'repDesc', cat: c }, U.describe) }
       case sess.step === 'repDesc': {
         const l = st.leases.find(x => x.accNo === sess.acc)!; const p = st.persons.find(x => x.id === l.personId)!
         const m = act(x => E.createMaintenance(x, { unitId: l.unitId, accNo: l.accNo, category: sess.cat!, description: v || sess.cat!, priority: sess.cat === 'Doors and windows' ? 'Emergency' : ['Roof leak', 'Electrical', 'Plumbing / water'].includes(sess.cat!) ? 'Urgent' : 'Routine', channel: 'USSD', reportedBy: p.name }))
-        return end(m ? `Request ${m.ref} logged (${m.priority}). Target date ${fmtDate(m.slaDue)}. You will get an SMS.` : 'Could not log the request.')
+        return end(m ? U.repLogged(m.ref, U.priority[m.priority] || m.priority, fd(m.slaDue)) : U.repFailed)
       }
       case sess.step === 'plan': {
-        const months = v === '1' ? 3 : v === '2' ? 6 : 0; if (!months) return end('Invalid choice.')
+        const months = v === '1' ? 3 : v === '2' ? 6 : 0; if (!months) return end(U.invalidChoice)
         const l = st.leases.find(x => x.accNo === sess.acc)!
         const r = act(x => E.requestPlan(x, l.id, months, 'USSD'))
-        return end(r ? `Plan request sent: ${months} payments of MWK ${E.mwkPlain(r.amount)} on top of rent. An officer will confirm by SMS within 48 hours.` : 'Could not create a plan.')
+        return end(r ? U.planSent(months, E.mwkPlain(r.amount)) : U.planFailed)
       }
       case sess.step === 'appId': {
         const p = st.persons.find(x => x.nationalId === v.toUpperCase()); const a = st.applications.filter(x => x.personId === p?.id).pop()
-        if (!a) return end('No application found for this ID.')
-        return end(`Application ${a.ref}: ${a.status}.${a.status === 'Waiting' ? `\nPosition ${E.queuePosition(st, a.id)} for ${st.estates.find(e => e.id === a.estateId)?.name}.` : ''}${a.status === 'Offered' ? `\nOffer: ${st.units.find(u => u.id === a.offeredUnitId)?.mhcNo}. Visit your MHC office or use the app to accept.` : ''}`)
+        if (!a) return end(U.noApp)
+        return end(U.appLine(a.ref, STRINGS[L].appStatus[a.status] || a.status) + (a.status === 'Waiting' ? U.appPos(E.queuePosition(st, a.id), st.estates.find(e => e.id === a.estateId)?.name || '') : '') + (a.status === 'Offered' ? U.appOffer(st.units.find(u => u.id === a.offeredUnitId)?.mhcNo || '') : ''))
       }
-      case sess.step === 'email': { if (!/^\S+@\S+\.\S+$/.test(v)) return end('Invalid email.'); return go({ ...sess, step: 'emailPin', email: v }, 'Enter your MHC PIN:') }
+      case sess.step === 'email': { if (!/^\S+@\S+\.\S+$/.test(v)) return end(U.invalidEmail); return go({ ...sess, step: 'emailPin', email: v }, U.enterMhcPin) }
       case sess.step === 'emailPin': {
         const p = st.persons.find(x => x.phone === phone)
-        if (!p || p.pin !== v) return end('Wrong PIN. Nothing changed.')
+        if (!p || p.pin !== v) return end(U.wrongMhcPin)
         act(x => { const q = x.persons.find(y => y.id === p.id)!; q.email = sess.email!; E.audit(x, 'Contact updated via USSD', q.name, `Email set to ${sess.email}`) })
-        return end('Email updated. Zikomo!')
+        return end(U.emailUpdated)
       }
     }
-    end('Session ended.')
+    end(U.ended)
 
     function menu(choice: string, n: Sess) {
       const st2 = getState(); const inf = n.acc ? E.validateAccount(st2, n.acc) : null
-      if (choice === '1') { const last = st2.payments.find(p => p.accNo === n.acc && p.status === 'Matched'); act(x => E.logInt(x, 'USSD aggregator', 'In', `Balance enquiry ${n.acc} from ${phone}`, 'OK', 140)); return end(`Acc ${n.acc} ${inf!.name}\nBalance due: MWK ${E.mwkPlain(inf!.due)}\n${last ? `Last payment: MWK ${E.mwkPlain(last.amount)} on ${fmtDate(last.receivedAt)} via ${last.channel}` : 'No payments yet.'}`) }
-      if (choice === '2') return go({ ...n, step: 'pay' }, `Pay MHC acc ${n.acc} (${inf!.name})\nDue: MWK ${E.mwkPlain(inf!.due)}\n1. Pay MWK ${E.mwkPlain(inf!.due)}\n2. Other amount`)
-      if (choice === '3') { const pr = st2.persons.find(p => p.id === inf!.info.person!.id)!; act(x => E.message(x, { person: pr, accNo: n.acc, template: 'ministatement', vars: { acc: n.acc!, list: x.txns.filter(t => t.accNo === n.acc).slice(-3).map(t => `${fmtDate(t.date)} ${t.debit ? '+' + E.mwkPlain(t.debit) : '-' + E.mwkPlain(t.credit)}`).join('; '), balance: E.mwkPlain(inf!.due) }, channels: ['SMS'] })); return end('Your mini statement has been sent by SMS.') }
-      if (choice === '4') return go({ ...n, step: 'rep' }, '1. Report a repair\n2. Track my requests')
-      if (choice === '5') { if (!inf!.due) return end('You have no arrears. Zikomo!'); return go({ ...n, step: 'plan' }, `Arrears: MWK ${E.mwkPlain(inf!.due)}\nSpread over:\n1. 3 months\n2. 6 months`) }
-      if (choice === '6') return go({ ...n, step: 'appId' }, 'Enter your national ID number:')
-      if (choice === '7') return go({ ...n, step: 'email' }, 'Enter your new email address:')
-      if (choice === '0') return end(`MHC help\nCall 0800 00 455 (toll free)\nEmail tenants@mhc.mw\nOffices: Blantyre, Lilongwe, Zomba, Mzuzu`)
-      return end('Invalid choice.')
+      if (choice === '1') { const last = st2.payments.find(p => p.accNo === n.acc && p.status === 'Matched'); act(x => E.logInt(x, 'USSD aggregator', 'In', `Balance enquiry ${n.acc} from ${phone}`, 'OK', 140)); return end(U.balance(n.acc!, inf!.name, E.mwkPlain(inf!.due)) + '\n' + (last ? U.lastPay(E.mwkPlain(last.amount), fd(last.receivedAt), last.channel) : U.noPayments)) }
+      if (choice === '2') return go({ ...n, step: 'pay' }, U.payMenu(n.acc!, inf!.name, E.mwkPlain(inf!.due)))
+      if (choice === '3') { const pr = st2.persons.find(p => p.id === inf!.info.person!.id)!; act(x => E.message(x, { person: pr, accNo: n.acc, template: 'ministatement', vars: { acc: n.acc!, list: x.txns.filter(t => t.accNo === n.acc).slice(-3).map(t => `${fmtDate(t.date)} ${t.debit ? '+' + E.mwkPlain(t.debit) : '-' + E.mwkPlain(t.credit)}`).join('; '), balance: E.mwkPlain(inf!.due) }, channels: ['SMS'] })); return end(U.miniSent) }
+      if (choice === '4') return go({ ...n, step: 'rep' }, U.repMenu)
+      if (choice === '5') { if (!inf!.due) return end(U.noArrears); return go({ ...n, step: 'plan' }, U.planMenu(E.mwkPlain(inf!.due))) }
+      if (choice === '6') return go({ ...n, step: 'appId' }, U.enterId)
+      if (choice === '7') return go({ ...n, step: 'email' }, U.enterEmail)
+      if (choice === '0') return end(U.help)
+      return end(U.invalidChoice)
     }
   }
 
@@ -136,7 +137,9 @@ export default function Ussd() {
         <div className="space-y-4">
           <Card title="Who is dialling">
             <Select value={phone} onChange={e => { setPhone(e.target.value); setSess(null) }}>{phones.map(p => <option key={p.phone} value={p.phone}>{p.phone} · {p.label}</option>)}</Select>
+            {!person && <label className="block mt-3 text-sm text-slate-700">Calling from (district of the mobile mast)<Select aria-label="Calling from district" value={cell} onChange={e => { setCell(e.target.value); setSess(null) }}>{(['Northern', 'Central', 'Southern'] as const).map(r => <optgroup key={r} label={`${r} Region`}>{DISTRICTS.filter(d => d.region === r).map(d => <option key={d.name} value={d.name}>{d.name} · {d.lang === 'ny' ? 'Chichewa' : 'English'}</option>)}</optgroup>)}</Select></label>}
             <div className="mt-3"><Note>{linkedAcc ? <>This number is linked to account <b>{linkedAcc}</b>, so the menu skips the account question.</> : 'This number is not linked to an account; the menu asks for an account number (or a national ID for option 6).'} Mobile money PIN: any 4 digits. MHC PIN for option 7: 1234.</Note></div>
+            <div className="mt-2"><Note>Menu language: {person ? <>the caller's choice on their MHC record ({person.language === 'ny' ? 'Chichewa' : 'English'})</> : <>detected from the district the call comes from ({cell}: {DISTRICTS.find(d => d.name === cell)?.lang === 'ny' ? 'Chichewa' : 'English'})</>}. Callers can switch with 00 at the main menu.</Note></div>
           </Card>
           <Card title={`SMS inbox for ${phone}`}>
             {inbox.length ? <ul className="space-y-2">{inbox.map(m => <li key={m.id} className={cx('rounded-2xl rounded-tl-sm bg-slate-100 px-3 py-2 text-sm max-w-xl')}><div>{m.body}</div><div className="text-[11px] text-slate-500 mt-1">{fmtDateTime(m.sentAt)} · {m.template}</div></li>)}</ul> : <p className="text-sm text-slate-500">No SMS yet.</p>}

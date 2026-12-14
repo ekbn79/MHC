@@ -77,6 +77,14 @@ await page.waitForSelector('text=Amount due'); await page.screenshot({ path: `${
 await page.locator('nav button:has-text("Pay")').click(); await page.fill('input[inputmode=numeric]', '20000'); await page.locator('button:has-text("Pay MWK")').click(); await page.waitForTimeout(1800)
 log('app pay:', await page.locator('text=/Paid. Receipt/').textContent())
 await page.locator('nav button:has-text("Alerts")').click(); await page.waitForSelector('text=Payment received'); await page.screenshot({ path: `${shots}/tenant-alerts.png` }); log('app alerts:', await page.locator('[role=tablist] + div button').count())
+// 6b. Chichewa: switch the app language, check the dashboard and alerts, then switch back
+await page.locator('nav button:has-text("Home")').click()
+await page.locator('[role=radiogroup] button:has-text("NY")').click(); await page.waitForSelector('text=Lipirani tsopano')
+await page.locator('nav button:has-text("Zidziwitso")').click(); await page.waitForSelector('text=Malipiro alandiridwa'); await page.screenshot({ path: `${shots}/tenant-chichewa.png` }); log('chichewa:', await page.locator('h2').first().textContent())
+await page.locator('[role=radiogroup] button:has-text("EN")').click(); await page.waitForSelector('text=Notifications')
+// USSD menu in Chichewa via 00
+await page.goto(url + '#ussd'); await page.click('text=Call'); await page.fill('input[aria-label="USSD reply"]', '00'); await page.click('button:has-text("Send")')
+const ny = await page.locator('.whitespace-pre-wrap').textContent(); log('ussd 00:', ny.split('\n')[0]); if (!/MHC (Nyumba|Housing)/.test(ny)) errors.push('USSD language switch failed')
 await page.goto(url + '#tenant-app/houses'); await page.reload(); await page.waitForSelector('text=Houses available'); await page.screenshot({ path: `${shots}/tenant-houses.png` })
 await page.locator('li > button').first().click(); await page.click('text=Apply for this house'); log('houses apply preset:', await page.locator('text=/Applying after viewing/').textContent())
 
